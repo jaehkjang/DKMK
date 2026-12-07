@@ -30,7 +30,7 @@
 var NEW_COLUMNS = ['어울리는잔', '서빙방법', '와인배경', '평점', '한줄평', '함께한음식', '라벨사진', '소유자',
   '서빙온도', '에어링시간', '완벽한잔', '완벽한잔별점', '내잔추천', '내잔추천별점', '추천페어링별점', '재구매의향',
   '베스트페어링', '베스트페어링별점', '정보갱신일', '당도', '산도', '타닌', '바디감', '구매처', '구매가격', '테이스팅노트',
-  '삭제일', '삭제전상태'];
+  '삭제일', '삭제전상태', '음용적기'];
 // 와인을 지워도 행은 남기고 상태만 이 값으로 바꾼다(휴지통) — 설정에서 언제든 되살릴 수 있다
 var DELETED_STATUS = '삭제됨';
 var PHOTO_FOLDER_NAME = '와인라벨사진';
@@ -499,6 +499,94 @@ function requestWineStyle_(wine) {
     타닌: parseInt(result['타닌'], 10) || '',
     바디감: parseInt(result['바디감'], 10) || ''
   };
+}
+
+/* ===================== 음용 적기(빈티지 기준 마시기 좋은 시기) ===================== */
+
+/** 빈티지 칸에서 네 자리 연도를 꺼낸다("2019", 2019, "2019년" 모두 OK). NV·빈칸이면 0. */
+function vintageYear_(v) {
+  var m = /(19|20)\d{2}/.exec(String(v == null ? '' : v));
+  return m ? parseInt(m[0], 10) : 0;
+}
+
+/**
+ * 시트에는 "2028~2035 (빈티지 2019 기준)" 같은 글자 하나로 저장한다.
+ *  - 연도만 숫자로 넣으면 칸이 날짜 서식일 때 엉뚱한 날짜로 바뀐다(스타일 점수 "1899/5" 문제).
+ *  - 어떤 빈티지로 계산했는지 같이 남겨서, 빈티지를 고치면 옛 값이 틀렸다는 걸 알 수 있다.
+ */
+function drinkWindowValue_(result, vintage) {
+  var vy = vintageYear_(vintage);
+  if (!vy || !result) return '';
+  var from = parseInt(result['음용시작'], 10) || 0;
+  var to = parseInt(result['음용종료'], 10) || 0;
+  if (!from || !to) return '';
+  if (from > to) { var t = from; from = to; to = t; }
+  // 빈티지보다 앞서거나 터무니없이 먼 값은 AI가 헛짚은 것이라 버린다
+  if (from < vy || to > vy + 80) return '';
+  return from + '~' + to + ' (빈티지 ' + vy + ' 기준)';
+}
+
+/** 저장된 음용 적기가 지금 빈티지로 계산한 값인지 */
+function drinkWindowMatches_(stored, vintage) {
+  var m = /빈티지 (\d{4}) 기준/.exec(String(stored || ''));
+  return !!m && parseInt(m[1], 10) === vintageYear_(vintage);
+}
+
+/** suggestWineInfo 프롬프트에 붙는 음용 적기 질문. 빈티지가 없으면(NV 등) 묻지 않는다. */
+function drinkWindowPromptText_(vintage) {
+  var vy = vintageYear_(vintage);
+  if (!vy) return '"음용시작"/"음용종료"는 빈티지가 없는 와인이라 둘 다 0으로 남겨라.\n\n';
+  return '"음용시작"/"음용종료"에는 이 와인의 ' + vy + ' 빈티지를 마시기 좋은 시기(음용 적기)를 연도 숫자로 적어라. ' +
+    '생산자·등급·품종·그 해 작황으로 미루어, 숙성이 충분히 돼서 맛이 열리기 시작하는 해를 "음용시작", ' +
+    '절정이 지나 맛이 꺾이기 시작하기 전 마지막 해를 "음용종료"로 적어라. ' +
+    '오래 묵힐 필요 없는 데일리 와인이면 음용시작을 빈티지 다음 해 무렵으로 적어라. ' +
+    '잘 모르는 와인이어도 종류·품종·생산지로 미루어 그 스타일의 일반적인 숙성 기간을 추정해라.\n\n';
+}
+
+/**
+ * 일회성 정리 함수(편집기에서 실행). "음용적기" 컬럼은 새로 생긴 거라 이미 정보를 채운
+ * 보유 와인은 비어 있다. 보유 중이고 빈티지가 있는데 음용 적기가 없거나 옛 빈티지 기준인
+ * 와인에만 이 한 가지를 가볍게 물어 채운다. 다른 칸은 건드리지 않는다. 다시 실행해도 안전하다.
+ */
+function backfillDrinkWindow() {
+  backupNow_('backfillDrinkWindow 실행 전');
+  var sheet = getSheet_();
+  var headers = getHeaders_();
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) { Logger.log('와인이 없어요'); return; }
+  var col = {
+    이름: headers.indexOf('와인명'), 종류: headers.indexOf('종류'), 품종: headers.indexOf('품종'),
+    생산지: headers.indexOf('생산지/국가'), 빈티지: headers.indexOf('빈티지'),
+    상태: headers.indexOf('상태'), 적기: headers.indexOf('음용적기')
+  };
+  if (col.적기 === -1) { Logger.log('"음용적기" 컬럼이 없어요 — 먼저 setup()을 실행해주세요.'); return; }
+
+  var values = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+  var done = 0, skipped = 0, failed = 0;
+  for (var i = 0; i < values.length; i++) {
+    var row = values[i];
+    if (row[col.상태] !== '보유' || !vintageYear_(row[col.빈티지]) ||
+      (row[col.적기] && drinkWindowMatches_(row[col.적기], row[col.빈티지]))) { skipped++; continue; }
+    try {
+      var wine = { 와인명: row[col.이름], 종류: row[col.종류], 품종: row[col.품종], 생산지: row[col.생산지], 빈티지: row[col.빈티지] };
+      var result = callGemini_([{ text: '너는 소믈리에다. 아래 와인의 음용 적기를 알려줘라.\n' + JSON.stringify(wine) + '\n\n' +
+        drinkWindowPromptText_(row[col.빈티지]) + '아래 JSON으로만 답해라.\n{"음용시작":연도, "음용종료":연도}' }]);
+      var value = drinkWindowValue_(result, row[col.빈티지]);
+      if (!value) { failed++; Logger.log('값 없음: ' + row[col.이름]); continue; }
+      var r = i + 2;
+      // 기다리는 사이 행이 밀리거나 빈티지가 바뀌었으면 쓰지 않는다
+      var fresh = sheet.getRange(r, 1, 1, headers.length).getValues()[0];
+      if (String(fresh[col.이름]).trim() !== String(row[col.이름]).trim() ||
+        vintageYear_(fresh[col.빈티지]) !== vintageYear_(row[col.빈티지])) { failed++; continue; }
+      sheet.getRange(r, col.적기 + 1).setValue(value);
+      done++;
+    } catch (e) {
+      failed++;
+      Logger.log('실패: ' + row[col.이름] + ' — ' + e.message);
+    }
+    Utilities.sleep(300);
+  }
+  Logger.log('완료: ' + done + '병 채움, ' + skipped + '병 건너뜀, ' + failed + '병 실패');
 }
 
 /**
@@ -1755,13 +1843,14 @@ function suggestWineInfo(token, rowIndex) {
     '"테이스팅노트"에는 이 와인을 마셨을 때 기대할 수 있는 색·향·맛·피니시를 한국어 두세 문장으로 적어라 ' +
     '(예: 체리·자두 같은 검붉은 과실 향에 바닐라와 오크 뉘앙스, 부드러운 타닌과 긴 피니시). ' +
     '이 와인 자체에 대해 알려진 노트가 없으면 종류·품종·생산지로 미루어 일반적인 특성을 적어라.\n\n' +
+    drinkWindowPromptText_(wine['빈티지']) +
     '아래 JSON으로만 답해라.\n' +
     '{"품종":"...", "생산지_국가":"...", ' +
     '"서빙온도":"예: 16-18°C", "에어링시간":"예: 디캔팅 30분 또는 필요 없음", ' +
     '"완벽한잔":{"이름":"...","별점":1~5}, "내잔추천":{"이름":"...","별점":1~5} 또는 null, ' +
     '"베스트페어링":{"내용":"...","별점":1~5}, "한국페어링":{"내용":"...","별점":1~5}, ' +
     '"배경":"...", "가격최소":숫자, "가격최대":숫자, ' +
-    '"당도":1~5, "산도":1~5, "타닌":1~5, "바디감":1~5, "테이스팅노트":"..."}';
+    '"당도":1~5, "산도":1~5, "타닌":1~5, "바디감":1~5, "테이스팅노트":"...", "음용시작":연도, "음용종료":연도}';
 
   var result = callGemini_([{ text: prompt }]);
   if (!result) throw new Error('추천을 만들지 못했어요');
@@ -1795,7 +1884,8 @@ function suggestWineInfo(token, rowIndex) {
     '산도': parseInt(result['산도'], 10) || '',
     '타닌': parseInt(result['타닌'], 10) || '',
     '바디감': parseInt(result['바디감'], 10) || '',
-    '테이스팅노트': result['테이스팅노트'] || ''
+    '테이스팅노트': result['테이스팅노트'] || '',
+    '음용적기': drinkWindowValue_(result, wine['빈티지'])
   };
 
   // 원래 비어 있던 필드만 채워서 저장 — 이미 값이 있으면 덮어쓰지 않는다.
@@ -1817,11 +1907,16 @@ function suggestWineInfo(token, rowIndex) {
   Object.keys(updates).forEach(function (h) {
     var idx = headers.indexOf(h);
     if (idx === -1) { out[h] = ''; return; }
-    if (fresh[idx]) { // 이미 값이 있으면 그대로 둔다
+    // 음용 적기는 빈티지를 기준으로 계산한 값이라, 사용자가 빈티지를 고친 뒤엔 옛 값이
+    // 틀린 정보가 된다. 그때만 예외로 새 값으로 바꾼다(다른 칸은 절대 덮어쓰지 않음).
+    var stale = h === '음용적기' && fresh[idx] && !drinkWindowMatches_(fresh[idx], fresh[headers.indexOf('빈티지')]);
+    if (fresh[idx] && !stale) { // 이미 값이 있으면 그대로 둔다
       out[h] = STYLE_COLUMNS.indexOf(h) !== -1 ? styleScoreValue_(fresh[idx]) : fresh[idx];
       return;
     }
     if (updates[h] === '') { out[h] = ''; return; }
+    // AI를 기다리는 사이 빈티지가 바뀌었으면 옛 빈티지로 계산한 적기는 쓰지 않는다
+    if (h === '음용적기' && !drinkWindowMatches_(updates[h], fresh[headers.indexOf('빈티지')])) { out[h] = fresh[idx]; return; }
     fresh[idx] = updates[h];
     out[h] = updates[h];
     changed = true;

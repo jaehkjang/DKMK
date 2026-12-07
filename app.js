@@ -78,6 +78,9 @@ function infoAskDue(w) {
   var stamped = String(w['정보갱신일'] || '');
   if (!stamped) return true;
   if (!w['테이스팅노트'] && !NOTE_ASKED[w.rowIndex]) return true;
+  // 음용 적기도 테이스팅 노트와 같은 이유로 날짜와 상관없이 한 번 물어본다
+  // (이미 정보를 채운 보유 와인은 이 기능이 생기기 전에 갱신일이 찍혀 있다)
+  if (needsDrinkWindow(w) && !NOTE_ASKED[w.rowIndex]) return true;
   var cutoff = new Date();
   cutoff.setMonth(cutoff.getMonth() - 3);
   var y = cutoff.getFullYear(), m = ('0' + (cutoff.getMonth() + 1)).slice(-2), d = ('0' + cutoff.getDate()).slice(-2);
@@ -88,7 +91,42 @@ function infoAskDue(w) {
 function infoIncomplete(w) {
   return !w['서빙온도'] || !w['완벽한잔'] || !w['추천 페어링'] || !w['베스트페어링'] ||
     !w['품종'] || !w['생산지/국가'] || !w['와인배경'] || !w['평균가격(국내·원)'] ||
-    !w['당도'] || !w['산도'] || !w['타닌'] || !w['바디감'] || !w['테이스팅노트'];
+    !w['당도'] || !w['산도'] || !w['타닌'] || !w['바디감'] || !w['테이스팅노트'] || needsDrinkWindow(w);
+}
+
+/* ---------- 음용 적기 ----------
+ * 서버는 "2028~2035 (빈티지 2019 기준)"처럼 저장한다. 빈티지를 고친 뒤라 기준 빈티지가
+ * 지금 빈티지와 다르면 옛 값이니 보여주지 않는다(다음에 AI가 새로 계산한다).
+ */
+function vintageYear(v) {
+  var m = /(19|20)\d{2}/.exec(String(v == null ? '' : v));
+  return m ? parseInt(m[0], 10) : 0;
+}
+function drinkWindow(w) {
+  var m = /(\d{4})\s*~\s*(\d{4})\s*\(빈티지 (\d{4}) 기준\)/.exec(String(w['음용적기'] || ''));
+  if (!m || parseInt(m[3], 10) !== vintageYear(w['빈티지'])) return null;
+  return { from: parseInt(m[1], 10), to: parseInt(m[2], 10) };
+}
+/** 마실 수 있는 와인(보유)인데 빈티지가 있고 음용 적기가 아직 없을 때 */
+function needsDrinkWindow(w) {
+  return w['상태'] === '보유' && !!vintageYear(w['빈티지']) && !drinkWindow(w);
+}
+/** 올해 기준으로 지금 마시기 좋은지, 몇 년 더 묵혀야 하는지. 보유 와인만. */
+function drinkStatus(w) {
+  if (w['상태'] !== '보유') return null;
+  var dw = drinkWindow(w);
+  if (!dw) return null;
+  var now = new Date().getFullYear();
+  var range = dw.from + '~' + dw.to + '년';
+  if (now < dw.from) {
+    var n = dw.from - now;
+    return { cls: 'wait', short: '⏳ ' + n + '년 더 묵히기', long: '⏳ ' + n + '년 더 묵히세요 (' + dw.from + '년부터 · 적기 ' + range + ')' };
+  }
+  if (now > dw.to) {
+    return { cls: 'past', short: '⚠️ 적기 지남', long: '⚠️ 적기(' + range + ')가 지났어요 — 되도록 빨리 드세요' };
+  }
+  var left = dw.to - now;
+  return { cls: 'ready', short: '🍷 지금 마시기 좋아요', long: '🍷 지금 마시기 좋아요 (적기 ' + range + (left ? ', ' + left + '년 더 보관 가능' : ', 올해까지') + ')' };
 }
 
 /**
@@ -815,7 +853,8 @@ function cardHtml(w, extraHtml) {
     ? '<span class="when">' + esc(w['마신날짜']) + '</span>' +
       (w['평점'] ? '<span class="stars">' + starsHtml(w['평점']) + '</span>' : '') +
       '<button class="undo-btn" onclick="event.stopPropagation();doUnmark(' + w.rowIndex + ')">되돌리기</button>'
-    : '<span></span><button class="drink-btn" onclick="event.stopPropagation();openDrinkModal(' + w.rowIndex + ')">마시기</button>';
+    : (drinkStatus(w) ? '<span class="drink-when ' + drinkStatus(w).cls + '">' + esc(drinkStatus(w).short) + '</span>' : '<span></span>') +
+      '<button class="drink-btn" onclick="event.stopPropagation();openDrinkModal(' + w.rowIndex + ')">마시기</button>';
 
   var thumb = w['라벨사진'] ? '<img class="card-thumb" src="' + esc(w['라벨사진']) + '" alt="" loading="lazy" decoding="async">' : '';
 
@@ -872,7 +911,7 @@ function openDetail(r) {
         '내잔추천', '내잔추천별점', '추천 페어링', '추천페어링별점',
         '베스트페어링', '베스트페어링별점',
         '와인배경', '평균가격(국내·원)', '정보갱신일',
-        '당도', '산도', '타닌', '바디감', '테이스팅노트'].forEach(function (k) {
+        '당도', '산도', '타닌', '바디감', '테이스팅노트', '음용적기'].forEach(function (k) {
         if (res[k]) w[k] = res[k];
       });
       var factsEl = document.getElementById('detailFacts');
@@ -940,6 +979,7 @@ function detailFactsHtml(w) {
     ['🍇 품종', w['품종']],
     ['📍 생산지', w['생산지/국가']],
     ['📅 빈티지', w['빈티지']],
+    ['🕰 음용 적기', drinkStatus(w) ? drinkStatus(w).long : ''],
     ['💰 가격', w['평균가격(국내·원)']],
     ['🥂 잔', hasAiServing ? '' : w['어울리는잔']],
     ['🌡 서빙', hasAiServing ? '' : w['서빙방법']],
