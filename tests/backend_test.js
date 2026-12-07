@@ -745,4 +745,60 @@ test('스타일 점수 칸이 날짜 서식이어도 1~5 숫자로 내려가고,
   assert.deepStrictEqual(sheet.rows[1], before, '읽기만 하고 시트 값은 안 바뀜');
 });
 
+test('음용 적기: 빈티지 기준 글자로 저장, 다른 칸은 그대로, 빈티지를 고치면 그 칸만 새로 계산', () => {
+  const env = makeEnv({ sheets: oldSheets() });
+  const token = setupUser(env, 'kim', '1234');
+  const sheet = env.ss.sheets[0];
+  const H = sheet.rows[0];
+  const col = H.indexOf('음용적기');
+  assert(col !== -1, '음용적기 컬럼이 맨 끝에 추가됨');
+  assert.strictEqual(col, H.length - 1);
+  env.props.GEMINI_API_KEY = 'k';
+  let ai = { 서빙온도: '16-18°C', 음용시작: 2022, 음용종료: 2030 };
+  let prompt = '';
+  env.ctx.UrlFetchApp.fetch = (u, o) => { prompt = JSON.parse(o.payload).contents[0].parts[0].text; return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(ai) }] } }] }) }; };
+  const before = sheet.rows[1].slice();
+  let r = env.call('suggestWineInfo', { token, row: 2 });
+  assert(/2018 빈티지/.test(prompt), '빈티지로 물어봄');
+  assert.strictEqual(r['음용적기'], '2022~2030 (빈티지 2018 기준)', JSON.stringify(r));
+  assert.strictEqual(sheet.get(2, col + 1), '2022~2030 (빈티지 2018 기준)');
+  before.forEach((v, i) => { if (v !== '') assert.strictEqual(sheet.rows[1][i], v, H[i] + ' 그대로'); });
+  // 빈티지가 같으면 다시 물어도 덮어쓰지 않는다
+  ai = { 음용시작: 2040, 음용종료: 2050 };
+  env.call('suggestWineInfo', { token, row: 2 });
+  assert.strictEqual(sheet.get(2, col + 1), '2022~2030 (빈티지 2018 기준)');
+  // 빈티지를 고치면 음용 적기만 새로 계산(서빙온도 같은 다른 값은 그대로)
+  sheet.set(2, H.indexOf('빈티지') + 1, '2020');
+  ai = { 서빙온도: '바뀌면 안 됨', 음용시작: 2024, 음용종료: 2032 };
+  r = env.call('suggestWineInfo', { token, row: 2 });
+  assert.strictEqual(sheet.get(2, col + 1), '2024~2032 (빈티지 2020 기준)');
+  assert.strictEqual(sheet.get(2, H.indexOf('서빙온도') + 1), '16-18°C');
+  // 빈티지가 없거나 엉터리 연도면 저장하지 않는다
+  assert.strictEqual(env.ctx.drinkWindowValue_({ 음용시작: 2010, 음용종료: 2020 }, '2018'), '');
+  assert.strictEqual(env.ctx.drinkWindowValue_({ 음용시작: 2020, 음용종료: 2025 }, 'NV'), '');
+  // AI를 기다리는 사이 빈티지가 바뀌면 옛 빈티지 기준 값은 쓰지 않는다
+  sheet.set(2, col + 1, '');
+  ai = { 음용시작: 2024, 음용종료: 2032 };
+  env.ctx.UrlFetchApp.fetch = () => { sheet.set(2, H.indexOf('빈티지') + 1, '2015'); return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(ai) }] } }] }) }; };
+  env.call('suggestWineInfo', { token, row: 2 });
+  assert.strictEqual(sheet.get(2, col + 1), '');
+});
+
+test('backfillDrinkWindow: 먼저 백업하고, 보유+빈티지 있는 와인의 음용적기만 채운다', () => {
+  const env = makeEnv({ sheets: oldSheets() });
+  setupUser(env, 'kim', '1234');
+  const sheet = env.ss.sheets[0];
+  const H = sheet.rows[0];
+  const col = H.indexOf('음용적기');
+  env.props.GEMINI_API_KEY = 'k';
+  env.ctx.UrlFetchApp.fetch = () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ 음용시작: 2021, 음용종료: 2035 }) }] } }] }) });
+  const before = sheet.rows.map(r => r.slice());
+  const copies = env.drive.copies.length;
+  env.ctx.backfillDrinkWindow();
+  assert.strictEqual(env.drive.copies.length, copies + 1, '실행 전 백업');
+  assert.strictEqual(sheet.get(2, col + 1), '2021~2035 (빈티지 2018 기준)');
+  assert.strictEqual(sheet.get(3, col + 1), '', '마신 와인은 건너뜀');
+  before.forEach((row, ri) => row.forEach((v, ci) => { if (ci !== col) assert.strictEqual(sheet.rows[ri][ci], v); }));
+});
+
 console.log(passed + '개 통과' + (process.exitCode ? ' (실패 있음)' : ''));
