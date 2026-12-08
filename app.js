@@ -113,20 +113,30 @@ function needsDrinkWindow(w) {
 }
 /** 올해 기준으로 지금 마시기 좋은지, 몇 년 더 묵혀야 하는지. 보유 와인만. */
 function drinkStatus(w) {
+  var st = drinkStatusRaw(w);
+  // 상세 화면 한 줄 문구가 "적기 / 2029~2045년"처럼 연도 앞에서 끊기지 않게 공백을 붙여 둔다
+  if (st) st.long = st.long.replace(/(적기|부터|보관)\s/g, '$1\u00A0');
+  return st;
+}
+function drinkStatusRaw(w) {
   if (w['상태'] !== '보유') return null;
   var dw = drinkWindow(w);
   if (!dw) return null;
   var now = new Date().getFullYear();
   var range = dw.from + '~' + dw.to + '년';
+  // title/parts는 카드용(제목 한 줄 + 설명 덩어리들 — 덩어리 단위로만 줄바꿈), long은 상세 화면용
   if (now < dw.from) {
     var n = dw.from - now;
-    return { cls: 'wait', short: '⏳ ' + n + '년 더 묵히기', long: '⏳ ' + n + '년 더 묵히세요 (' + dw.from + '년부터 · 적기 ' + range + ')' };
+    return { cls: 'wait', title: '⏳ ' + n + '년 더 묵히세요', parts: [dw.from + '년부터', '적기 ' + range],
+      long: '⏳ ' + n + '년 더 묵히세요 (' + dw.from + '년부터 · 적기 ' + range + ')' };
   }
   if (now > dw.to) {
-    return { cls: 'past', short: '⚠️ 적기 지남', long: '⚠️ 적기(' + range + ')가 지났어요 — 되도록 빨리 드세요' };
+    return { cls: 'past', title: '⚠️ 적기가 지났어요', parts: ['적기 ' + range, '되도록 빨리 드세요'],
+      long: '⚠️ 적기(' + range + ')가 지났어요 — 되도록 빨리 드세요' };
   }
   var left = dw.to - now;
-  return { cls: 'ready', short: '🍷 지금 마시기 좋아요', long: '🍷 지금 마시기 좋아요 (적기 ' + range + (left ? ', ' + left + '년 더 보관 가능' : ', 올해까지') + ')' };
+  return { cls: 'ready', title: '🍷 지금 마시기 좋아요', parts: ['적기 ' + range, left ? left + '년 더 보관 가능' : '올해까지'],
+    long: '🍷 지금 마시기 좋아요 (적기 ' + range + (left ? ', ' + left + '년 더 보관 가능' : ', 올해까지') + ')' };
 }
 
 /**
@@ -864,7 +874,8 @@ function cardHtml(w, extraHtml) {
     '<div class="name">' + esc(w['와인명']) + '</div>' +
     '<div class="line"><span class="tag">' + esc(t.n) + '</span>' + price + grape + sub + '</div>' +
     '</div></div>' +
-    (ds ? '<div class="drink-when ' + ds.cls + '">' + esc(ds.long) + '</div>' : '') +
+    (ds ? '<div class="drink-when ' + ds.cls + '"><div class="dw-title">' + esc(ds.title) + '</div><div class="dw-sub">' +
+      ds.parts.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('<i>·</i>') + '</div></div>' : '') +
     (extraHtml || '') +
     '<div class="foot">' + foot + '</div>' +
     '</div>';
