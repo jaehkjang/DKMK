@@ -848,13 +848,13 @@ function cardHtml(w, extraHtml) {
   var sub = bits.length ? '<span class="dot">' + esc(bits.join(' · ')) + '</span>' : '';
   var grape = w['품종'] ? '<span class="dot">' + esc(String(w['품종']).split(/[·,]/)[0]) + '</span>' : '';
   var price = priceBadge(w);
+  var ds = drinkStatus(w); // 보유 와인만 값이 있다. 카드에서도 상세와 같은 문구를 보여준다
 
   var foot = isDrunk
     ? '<span class="when">' + esc(w['마신날짜']) + '</span>' +
       (w['평점'] ? '<span class="stars">' + starsHtml(w['평점']) + '</span>' : '') +
       '<button class="undo-btn" onclick="event.stopPropagation();doUnmark(' + w.rowIndex + ')">되돌리기</button>'
-    : (drinkStatus(w) ? '<span class="drink-when ' + drinkStatus(w).cls + '">' + esc(drinkStatus(w).short) + '</span>' : '<span></span>') +
-      '<button class="drink-btn" onclick="event.stopPropagation();openDrinkModal(' + w.rowIndex + ')">마시기</button>';
+    : '<span></span><button class="drink-btn" onclick="event.stopPropagation();openDrinkModal(' + w.rowIndex + ')">마시기</button>';
 
   var thumb = w['라벨사진'] ? '<img class="card-thumb" src="' + esc(w['라벨사진']) + '" alt="" loading="lazy" decoding="async">' : '';
 
@@ -864,6 +864,7 @@ function cardHtml(w, extraHtml) {
     '<div class="name">' + esc(w['와인명']) + '</div>' +
     '<div class="line"><span class="tag">' + esc(t.n) + '</span>' + price + grape + sub + '</div>' +
     '</div></div>' +
+    (ds ? '<div class="drink-when ' + ds.cls + '">' + esc(ds.long) + '</div>' : '') +
     (extraHtml || '') +
     '<div class="foot">' + foot + '</div>' +
     '</div>';
