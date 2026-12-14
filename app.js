@@ -59,6 +59,16 @@ function toast(m) {
   t.textContent = m; t.classList.add('show');
   setTimeout(function () { t.classList.remove('show'); }, 1900);
 }
+/**
+ * "저장 중" 알림창. 저장 요청이 서버까지 다녀오는 데 몇 초 걸려서, 버튼이 눌렸는지
+ * 모르고 여러 번 누르는 일이 있었다. 떠 있는 동안 화면 전체를 덮어 다른 버튼도 못 누르게 한다.
+ */
+function showSaving(msg) {
+  document.getElementById('savingText').textContent = msg || '저장 중이에요…';
+  document.getElementById('savingOverlay').classList.add('on');
+}
+function hideSaving() { document.getElementById('savingOverlay').classList.remove('on'); }
+
 function findWine(r) {
   for (var i = 0; i < ALL_WINES.length; i++) if (ALL_WINES[i].rowIndex === r) return ALL_WINES[i];
   return null;
@@ -1520,7 +1530,13 @@ function confirmDrink() {
   };
   // 와인명을 같이 보내서, 그 사이 행이 밀렸으면 서버가 엉뚱한 와인에 기록하지 않고 거절하게 한다
   var w = findWine(PENDING_ROW);
+  var btn = document.getElementById('drinkBtn');
+  if (btn.disabled) return; // 저장 중에 또 눌린 경우
+  btn.disabled = true; btn.textContent = '저장 중…';
+  showSaving();
   callAPI(function () { return API.markDrunk(PENDING_ROW, info, w ? w['와인명'] : ''); }).then(function (res) {
+    hideSaving();
+    btn.disabled = false; btn.textContent = '기록하기';
     if (!res || res.error) { toast('실패: ' + ((res && res.error) || '')); load(); return; }
     toast('기록했어요 🍷'); cm('drinkModal'); load();
   });
@@ -1838,7 +1854,9 @@ function submitAddDrunk(data, photo) {
   };
   var btn = document.getElementById('addBtn');
   btn.disabled = true; btn.textContent = '기록하는 중…';
+  showSaving();
   function fail(msg) {
+    hideSaving();
     toast('실패: ' + (msg || ''));
     btn.disabled = false; btn.textContent = '마신 와인 기록하기';
   }
@@ -1863,6 +1881,7 @@ function submitAddDrunk(data, photo) {
     }
     return callAPI(function () { return API.markDrunk(row, info, data['와인명']); }).then(function (r) {
       if (!r || r.error) { fail((r && r.error) || '셀러에는 담겼는데 마신 기록을 못 남겼어요'); load(); return; }
+      hideSaving();
       toast('기록했어요 🍷');
       cm('addModal');
       resetAddForm();
