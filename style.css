@@ -306,6 +306,17 @@
     .star-pick { display:flex; gap:10px; justify-content:center; font-size:38px; margin:6px 0 20px; }
     .star-pick span { color:var(--line); }
     .star-pick span.on { color:var(--gold); }
+    /* 마신 와인 평가 Good / SoSo / Bad */
+    .grade-pick { display:flex; gap:8px; margin:6px 0 18px; }
+    .grade-btn { flex:1; padding:13px 0; border-radius:14px; border:1.5px solid var(--line); background:#fff;
+      font-size:16px; font-weight:800; color:var(--sub); }
+    .grade-btn.on.grade-good { border-color:#0FA958; background:#DEF7E7; color:#0FA958; }
+    .grade-btn.on.grade-soso { border-color:#C1650A; background:#FBEAD9; color:#C1650A; }
+    .grade-btn.on.grade-bad  { border-color:var(--sub); background:#EEE; color:#555; }
+    .grade { display:inline-block; padding:2px 8px; border-radius:8px; font-size:12px; font-weight:800; }
+    .grade.grade-good { color:#0FA958; background:#DEF7E7; }
+    .grade.grade-soso { color:#C1650A; background:#FBEAD9; }
+    .grade.grade-bad  { color:#555; background:#EEE; }
 
     /* ---------- 통계 ---------- */
     .hero { background:var(--wine); color:#fff; border-radius:18px; padding:22px; text-align:center; margin-bottom:18px; }
