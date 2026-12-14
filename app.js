@@ -4,7 +4,7 @@
 // 서버와 주고받는 코드 자체는 api.js에만 있습니다.
 // ============================================================
 
-var ALL_WINES = [], STAT_SEG = '통계', PENDING_ROW = null, CURRENT_RATING = 5;
+var ALL_WINES = [], STAT_SEG = '통계', PENDING_ROW = null, CURRENT_RATING = 0;
 var PHOTO_DATAURL = null, PHOTO_UPLOADED_URL = null, PICKS = [], PICK_ON = {}, SELECTED_TYPE = '';
 var TOKEN = '', ME = '', EDIT_ROW = null, DETAIL_ROW = null, IS_ADMIN = false;
 // 수정 폼을 열 때 보고 있던 와인명 — 그 사이 다른 사람이 셀러를 바꿔서 행 번호가
@@ -151,6 +151,45 @@ function prefillWineInfo(rowIndexes) {
   rows.reduce(function (p, r) {
     return p.then(function () { return callAPI(function () { return API.suggestWineInfo(r); }); });
   }, Promise.resolve()).then(function () { load(); });
+}
+
+/* ---------- 마신 와인 평가 (Good / SoSo / Bad) ----------
+ * 예전에는 별점 1~5를 '평점' 칸에 저장했다. 그 값은 시트에 그대로 두고, 화면에서만
+ * 4~5 → Good, 3 → SoSo, 1~2 → Bad 로 바꿔 보여준다.
+ * 새로 고르는 평가도 같은 '평점' 칸에 숫자(Good=5, SoSo=3, Bad=1)로 저장한다 —
+ * 서버의 취향 참고(평점 4 이상)·추천 공유가 숫자를 쓰고, 예전 화면과도 호환되게.
+ */
+var GRADES = [
+  { label: 'Good', value: 5, cls: 'good' },
+  { label: 'SoSo', value: 3, cls: 'soso' },
+  { label: 'Bad', value: 1, cls: 'bad' }
+];
+/** 저장된 평점 숫자 → GRADES 항목(없으면 null) */
+function gradeOf(n) {
+  n = parseInt(n, 10) || 0;
+  if (n >= 4) return GRADES[0];
+  if (n === 3) return GRADES[1];
+  if (n >= 1) return GRADES[2];
+  return null;
+}
+function gradeHtml(n) {
+  var g = gradeOf(n);
+  return g ? '<span class="grade grade-' + g.cls + '">' + g.label + '</span>' : '';
+}
+/**
+ * 평가 고르기 UI. current는 저장된 숫자 그대로 받는다 — 수정 폼에서 아무것도 안 누르면
+ * 예전 별점(예: 4)이 그대로 남고, 다른 평가를 눌렀을 때만 5/3/1로 바뀐다.
+ * 이미 고른 걸 다시 누르면 선택을 지운다(0).
+ */
+function renderGradePicker(elId, current, onPick) {
+  var el = document.getElementById(elId);
+  var cur = gradeOf(current);
+  el.innerHTML = GRADES.map(function (g) {
+    return '<button type="button" class="grade-btn grade-' + g.cls + (cur === g ? ' on' : '') + '">' + g.label + '</button>';
+  }).join('');
+  el.querySelectorAll('button').forEach(function (b, i) {
+    b.onclick = function () { onPick(cur === GRADES[i] ? 0 : GRADES[i].value); };
+  });
 }
 
 function starsHtml(n) {
@@ -862,7 +901,7 @@ function cardHtml(w, extraHtml) {
 
   var foot = isDrunk
     ? '<span class="when">' + esc(w['마신날짜']) + '</span>' +
-      (w['평점'] ? '<span class="stars">' + starsHtml(w['평점']) + '</span>' : '') +
+      gradeHtml(w['평점']) +
       '<button class="undo-btn" onclick="event.stopPropagation();doUnmark(' + w.rowIndex + ')">되돌리기</button>'
     : '<span></span><button class="drink-btn" onclick="event.stopPropagation();openDrinkModal(' + w.rowIndex + ')">마시기</button>';
 
@@ -1002,10 +1041,9 @@ function detailFactsHtml(w) {
   ];
   if (w['상태'] === '마심') {
     facts.push(['🍷 마신날', w['마신날짜']]);
-    facts.push(['⭐ 평점', w['평점'] ? starsHtml(w['평점']) : '']);
-    facts.push(['🔁 재구매 의향', w['재구매의향']]);
+    // 예전에 적은 재구매 의향·함께한 음식은 시트에만 남기고 화면에는 보여주지 않는다
+    facts.push(['⭐ 평가', (gradeOf(w['평점']) || {}).label || '']);
     facts.push(['💬 한줄평', w['한줄평']]);
-    facts.push(['🍴 함께한 음식', w['함께한음식']]);
   }
   return facts.filter(function (f) { return f[1]; }).map(function (f) {
     return '<div class="fact"><div class="k">' + f[0] + '</div><div class="v">' + esc(f[1]) + '</div></div>';
@@ -1134,7 +1172,7 @@ function recPriceHtml(v) {
 
 /** 추천 한 건(게시글 본문이든 추가 추천이든 같은 모양) */
 function recEntryHtml(x) {
-  var stars = x['평점'] ? '<span class="stars">' + starsHtml(x['평점']) + '</span>' : '';
+  var stars = gradeHtml(x['평점']);
   var btn = x.canCancel ? '<button class="rec-cancel" onclick="event.stopPropagation();cancelRec(' + x.rowIndex + ')">내리기</button>' : '';
   return '<div class="rec-entry">' +
     '<div class="rec-entry-head"><span class="rec-who">' + esc(x['추천인이름']) + (x.mine ? ' (나)' : '') + '</span>' +
@@ -1393,7 +1431,7 @@ function startEdit(r) {
   document.getElementById('pickArea').style.display = 'none';
   document.getElementById('addBtn').textContent = '수정하기';
 
-  // 이미 마신 와인이면 별점도 여기서 고칠 수 있게 — 마시기 기록 당시 잘못 눌렀을 때
+  // 이미 마신 와인이면 평가도 여기서 고칠 수 있게 — 마시기 기록 당시 잘못 눌렀을 때
   // 다시 "마시기"를 거치지 않고 바로잡게 하려는 것.
   var isDrunk = w['상태'] === '마심';
   document.getElementById('editRatingBox').style.display = isDrunk ? '' : 'none';
@@ -1422,7 +1460,7 @@ function showAddModal() {
   document.getElementById('photoAllLabel').style.display = drunkMode ? 'none' : '';
   if (drunkMode && document.getElementById('pickArea').style.display !== 'none') cancelPick();
   document.getElementById('addDrinkBox').style.display = (drunkMode && !editing) ? '' : 'none';
-  if (drunkMode && !editing) { renderAddStars(); renderAddRepurchaseChips(); }
+  if (drunkMode && !editing) renderAddStars();
   if (!editing) document.getElementById('addBtn').textContent = drunkMode ? '마신 와인 기록하기' : '셀러에 넣기';
   om('addModal');
   document.querySelector('#addModal .modal').scrollTop = 0;
@@ -1445,73 +1483,40 @@ function resetAddForm() {
   document.getElementById('addBtn').textContent = ADD_MODE === '마심' ? '마신 와인 기록하기' : '셀러에 넣기';
   document.getElementById('editRatingBox').style.display = 'none';
   EDIT_RATING = 0;
-  ADD_RATING = 5; ADD_REPURCHASE = '';
+  ADD_RATING = 0;
   document.getElementById('addDrinkBox').style.display = ADD_MODE === '마심' ? '' : 'none';
-  if (ADD_MODE === '마심') { renderAddStars(); renderAddRepurchaseChips(); }
+  if (ADD_MODE === '마심') renderAddStars();
 }
 
 /* ---------- 마시기 ---------- */
-// 별점(만족도)과는 다른 축이다 — 맛있어도 비싸면 재구매 의향은 낮을 수 있다.
-var REPURCHASE_OPTIONS = ['쟁여두고 싶다', '가격 좋으면 산다', '한 번이면 족하다'];
-var CURRENT_REPURCHASE = '';
-
+// 평가(Good/SoSo/Bad)와 한줄평만 받는다. 예전의 "함께한 음식"·"재구매 의향"은
+// 시트에 남아 있지만 더 이상 묻지도, 보여주지도 않는다.
 function openDrinkModal(r) {
   var w = findWine(r);
-  PENDING_ROW = r; CURRENT_RATING = 5; CURRENT_REPURCHASE = '';
+  PENDING_ROW = r; CURRENT_RATING = 0;
   document.getElementById('drinkTitle').textContent = w ? w['와인명'] : '';
   document.getElementById('drinkComment').value = '';
-  document.getElementById('drinkFood').value = '';
-  renderStars(); renderRepurchaseChips(); om('drinkModal');
-}
-/** 별점 입력 UI. 마시기 모달과 수정 폼(마신 와인의 평점 고치기)이 같이 쓴다. */
-function renderStarPicker(elId, current, onPick) {
-  var el = document.getElementById(elId);
-  el.innerHTML = '';
-  for (var i = 1; i <= 5; i++) {
-    var s = document.createElement('span');
-    s.textContent = '★';
-    s.className = i <= current ? 'on' : '';
-    s.onclick = (function (v) { return function () { onPick(v); }; })(i);
-    el.appendChild(s);
-  }
+  renderStars(); om('drinkModal');
 }
 function renderStars() {
-  renderStarPicker('starPick', CURRENT_RATING, function (v) { CURRENT_RATING = v; renderStars(); });
+  renderGradePicker('starPick', CURRENT_RATING, function (v) { CURRENT_RATING = v; renderStars(); });
 }
 
-/** 수정 폼에서 마신 와인의 평점을 고칠 때 쓰는 상태 */
+/** 수정 폼에서 마신 와인의 평가를 고칠 때 쓰는 상태(저장된 숫자 그대로) */
 var EDIT_RATING = 0;
 function renderEditStars() {
-  renderStarPicker('editStarPick', EDIT_RATING, function (v) { EDIT_RATING = v; renderEditStars(); });
-}
-/** 재구매 의향 칩. 마시기 모달과 기록 탭의 마신 와인 추가 폼이 같이 쓴다. */
-function renderRepurchasePicker(elId, current, onPick) {
-  var el = document.getElementById(elId);
-  el.innerHTML = REPURCHASE_OPTIONS.map(function (o) {
-    return '<button type="button" class="' + (current === o ? 'on' : '') + '" style="--c:var(--wine);--c-soft:var(--wine-soft)">' + esc(o) + '</button>';
-  }).join('');
-  el.querySelectorAll('button').forEach(function (b, i) {
-    b.onclick = function () { onPick(current === REPURCHASE_OPTIONS[i] ? '' : REPURCHASE_OPTIONS[i]); };
-  });
-}
-function renderRepurchaseChips() {
-  renderRepurchasePicker('repurchaseChips', CURRENT_REPURCHASE, function (v) { CURRENT_REPURCHASE = v; renderRepurchaseChips(); });
+  renderGradePicker('editStarPick', EDIT_RATING, function (v) { EDIT_RATING = v; renderEditStars(); });
 }
 
-/** 기록 탭에서 마신 와인을 바로 추가할 때 쓰는 평점·재구매 의향 상태 */
-var ADD_RATING = 5, ADD_REPURCHASE = '';
+/** 기록 탭에서 마신 와인을 바로 추가할 때 쓰는 평가 상태 */
+var ADD_RATING = 0;
 function renderAddStars() {
-  renderStarPicker('addStarPick', ADD_RATING, function (v) { ADD_RATING = v; renderAddStars(); });
-}
-function renderAddRepurchaseChips() {
-  renderRepurchasePicker('addRepurchaseChips', ADD_REPURCHASE, function (v) { ADD_REPURCHASE = v; renderAddRepurchaseChips(); });
+  renderGradePicker('addStarPick', ADD_RATING, function (v) { ADD_RATING = v; renderAddStars(); });
 }
 function confirmDrink() {
   var info = {
-    '평점': CURRENT_RATING,
-    '한줄평': document.getElementById('drinkComment').value,
-    '함께한음식': document.getElementById('drinkFood').value,
-    '재구매의향': CURRENT_REPURCHASE
+    '평점': CURRENT_RATING || '',
+    '한줄평': document.getElementById('drinkComment').value
   };
   // 와인명을 같이 보내서, 그 사이 행이 밀렸으면 서버가 엉뚱한 와인에 기록하지 않고 거절하게 한다
   var w = findWine(PENDING_ROW);
@@ -1791,7 +1796,7 @@ function submitAdd(e) {
 
   var editing = EDIT_ROW !== null;
   var editingDrunk = editing && document.getElementById('editRatingBox').style.display !== 'none';
-  if (editingDrunk) data['평점'] = EDIT_RATING;
+  if (editingDrunk) data['평점'] = EDIT_RATING || '';
   // 인식할 때 사진을 이미 올려뒀으면(PHOTO_UPLOADED_URL) 그 주소를 그대로 쓰고,
   // 아니면(직접입력·인식 실패 등) 원본 데이터를 지금 올린다.
   var photo = PHOTO_UPLOADED_URL || PHOTO_DATAURL;
@@ -1828,10 +1833,8 @@ function submitAdd(e) {
  */
 function submitAddDrunk(data, photo) {
   var info = {
-    '평점': ADD_RATING,
-    '한줄평': document.getElementById('addDrinkComment').value,
-    '함께한음식': document.getElementById('addDrinkFood').value,
-    '재구매의향': ADD_REPURCHASE
+    '평점': ADD_RATING || '',
+    '한줄평': document.getElementById('addDrinkComment').value
   };
   var btn = document.getElementById('addBtn');
   btn.disabled = true; btn.textContent = '기록하는 중…';
@@ -2156,10 +2159,10 @@ function repeatHistoryHtml(groups) {
   if (!groups.length) return '';
   return '<div class="sect">🔁 두 번 이상 마신 와인</div>' + groups.map(function (g) {
     var rows = g.entries.map(function (w) {
-      var rating = parseInt(w['평점'], 10) || 0;
+      var g = gradeOf(w['평점']);
       return '<div class="bar-row"><div class="k">' + esc(w['마신날짜'] || '날짜 미상') + '</div>' +
-        '<div class="row2"><div class="bar-wrap"><div class="bar" style="--c:var(--gold);width:' + (rating / 5 * 100) + '%"></div></div>' +
-        '<div class="n stars">' + starsHtml(rating) + '</div></div></div>';
+        '<div class="row2"><div class="bar-wrap"><div class="bar" style="--c:var(--gold);width:' + (g ? g.value / 5 * 100 : 0) + '%"></div></div>' +
+        '<div class="n">' + gradeHtml(w['평점']) + '</div></div></div>';
     }).join('');
     return '<div class="repeat-group"><div class="repeat-name">' + esc(g.name) +
       '<span class="repeat-count">' + g.entries.length + '번</span></div>' + rows + '</div>';

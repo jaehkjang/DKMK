@@ -32,7 +32,7 @@
   <meta name="twitter:image" content="https://jaehkjang.github.io/DKMK/icon-512.png">
 
   <!-- ?v= 는 배포할 때마다 바꾼다. 폰이 예전 CSS/JS를 붙잡고 있어서 새 HTML과 안 맞는 일을 막으려는 것 -->
-  <link rel="stylesheet" href="style.css?v=20261208b">
+  <link rel="stylesheet" href="style.css?v=20261214a">
 </head>
 <body>
 
@@ -249,11 +249,8 @@
     <div class="modal">
       <div class="grip"></div>
       <h3 id="drinkTitle"></h3>
-      <div class="star-pick" id="starPick"></div>
+      <div class="grade-pick" id="starPick"></div>
       <div class="field"><textarea id="drinkComment" placeholder="어땠어요?"></textarea></div>
-      <div class="field"><input id="drinkFood" placeholder="뭐랑 드셨어요?"></div>
-      <div style="font-size:13px;font-weight:800;color:var(--sub);margin:4px 0 8px">다시 살 것 같아요?</div>
-      <div class="chips" id="repurchaseChips"></div>
       <button class="primary-btn" onclick="confirmDrink()">기록하기</button>
       <button class="more-toggle" onclick="cm('drinkModal')">닫기</button>
     </div>
@@ -295,8 +292,8 @@
         <form id="addForm" onsubmit="submitAdd(event)">
           <div class="field big"><input id="f_와인명" placeholder="와인 이름" required></div>
           <div id="editRatingBox" style="display:none;margin-bottom:12px">
-            <div style="font-size:13px;font-weight:800;color:var(--sub);margin-bottom:6px">평점</div>
-            <div class="star-pick" id="editStarPick" style="justify-content:flex-start;margin:0;font-size:32px"></div>
+            <div style="font-size:13px;font-weight:800;color:var(--sub);margin-bottom:6px">평가</div>
+            <div class="grade-pick" id="editStarPick" style="margin:0"></div>
           </div>
           <div class="chips" id="typeChips"></div>
           <div class="duo">
@@ -312,12 +309,9 @@
           <div class="field"><textarea id="f_메모" placeholder="메모"></textarea></div>
 
           <div id="addDrinkBox" style="display:none">
-            <div style="font-size:13px;font-weight:800;color:var(--sub);margin:4px 0 6px">평점</div>
-            <div class="star-pick" id="addStarPick" style="justify-content:flex-start;margin:0 0 12px;font-size:32px"></div>
+            <div style="font-size:13px;font-weight:800;color:var(--sub);margin:4px 0 6px">평가</div>
+            <div class="grade-pick" id="addStarPick" style="margin:0 0 12px"></div>
             <div class="field"><textarea id="addDrinkComment" placeholder="어땠어요?"></textarea></div>
-            <div class="field"><input id="addDrinkFood" placeholder="뭐랑 드셨어요?"></div>
-            <div style="font-size:13px;font-weight:800;color:var(--sub);margin:4px 0 8px">다시 살 것 같아요?</div>
-            <div class="chips" id="addRepurchaseChips"></div>
           </div>
 
           <button class="primary-btn" id="addBtn" type="submit">셀러에 넣기</button>
@@ -328,7 +322,7 @@
 
   <div id="toast"></div>
 
-  <script src="api.js?v=20261208b"></script>
-  <script src="app.js?v=20261208b"></script>
+  <script src="api.js?v=20261214a"></script>
+  <script src="app.js?v=20261214a"></script>
 </body>
 </html>
