@@ -107,29 +107,79 @@ function infoIncomplete(w) {
 /* ---------- 음용 적기 ----------
  * 서버는 "2028~2035 (빈티지 2019 기준)"처럼 저장한다. 빈티지를 고친 뒤라 기준 빈티지가
  * 지금 빈티지와 다르면 옛 값이니 보여주지 않는다(다음에 AI가 새로 계산한다).
+ * 빈티지가 없는 와인(NV·미입력)은 "2026~2029 (빈티지 없음 기준)"으로 저장되고, 추정이라고 함께 알려준다.
  */
 function vintageYear(v) {
   var m = /(19|20)\d{2}/.exec(String(v == null ? '' : v));
   return m ? parseInt(m[0], 10) : 0;
 }
 function drinkWindow(w) {
-  var m = /(\d{4})\s*~\s*(\d{4})\s*\(빈티지 (\d{4}) 기준\)/.exec(String(w['음용적기'] || ''));
-  if (!m || parseInt(m[3], 10) !== vintageYear(w['빈티지'])) return null;
-  return { from: parseInt(m[1], 10), to: parseInt(m[2], 10) };
+  var m = /(\d{4})\s*~\s*(\d{4})\s*\(빈티지 (\d{4}|없음) 기준\)/.exec(String(w['음용적기'] || ''));
+  if (!m || (parseInt(m[3], 10) || 0) !== vintageYear(w['빈티지'])) return null;
+  return { from: parseInt(m[1], 10), to: parseInt(m[2], 10), noVintage: m[3] === '없음' };
 }
-/** 마실 수 있는 와인(보유)인데 빈티지가 있고 음용 적기가 아직 없을 때 */
+/** 셀러 목록과 같은 기준 — 상태 칸이 빈 와인도 보유로 본다 */
+function isOwned(w) { return (w['상태'] || '보유') === '보유'; }
+/** 마실 수 있는 와인(보유)인데 음용 적기가 아직 없을 때 */
 function needsDrinkWindow(w) {
-  return w['상태'] === '보유' && !!vintageYear(w['빈티지']) && !drinkWindow(w);
+  return isOwned(w) && !drinkWindow(w);
+}
+/**
+ * 목록을 불러온 뒤, 음용 적기가 비어 있는 보유 와인을 묶어서 조용히 채운다.
+ * 예전엔 상세를 한 번이라도 연 와인에만 표시가 떴다. 같은 와인(빈티지까지 같을 때)은
+ * 앱을 켠 동안 한 번만 물어보고, 실패하면 다음에 앱을 켤 때 다시 시도한다.
+ */
+var DRINK_ASKED = {}; // 물어본 와인 → 받은 값(아직 없으면 true)
+var DRINK_FILLING = false;
+var DRINK_BATCH = 15; // 서버의 DRINK_WINDOW_BATCH와 같은 값
+function drinkAskKey(w) { return [w.rowIndex, w['와인명'], w['빈티지']].join('|'); }
+/** 채우는 사이에 출발한 목록 응답은 채우기 전 값일 수 있어서, 이미 받은 값을 다시 얹는다 */
+function keepFilledDrinkWindows() {
+  ALL_WINES.forEach(function (w) {
+    var v = DRINK_ASKED[drinkAskKey(w)];
+    if (typeof v === 'string' && needsDrinkWindow(w)) w['음용적기'] = v;
+  });
+}
+function fillMissingDrinkWindows() {
+  if (DRINK_FILLING) return;
+  var batch = ALL_WINES.filter(function (w) {
+    return needsDrinkWindow(w) && !DRINK_ASKED[drinkAskKey(w)];
+  }).slice(0, DRINK_BATCH);
+  if (!batch.length) return;
+  var token = TOKEN;
+  DRINK_FILLING = true;
+  batch.forEach(function (w) { DRINK_ASKED[drinkAskKey(w)] = true; });
+  callAPI(function () {
+    return API.fillDrinkWindows(batch.map(function (w) { return { row: w.rowIndex, name: w['와인명'] }; }));
+  }).then(function (res) {
+    DRINK_FILLING = false;
+    if (token !== TOKEN) { DRINK_ASKED = {}; if (TOKEN && WINES_LOADED) fillMissingDrinkWindows(); return; }
+    if (!res || res.error) return; // 한도 초과·서버 혼잡이면 나머지도 같으니 멈춘다
+    (res.filled || []).forEach(function (f) {
+      var w = findWine(f.row);
+      if (!w || String(w['와인명']).trim() !== f.name) return;
+      w['음용적기'] = f.value;
+      DRINK_ASKED[drinkAskKey(w)] = f.value;
+      var factsEl = document.getElementById('detailFacts');
+      if (factsEl && DETAIL_ROW === f.row) factsEl.innerHTML = detailFactsHtml(w);
+    });
+    if ((res.filled || []).length) { saveWinesCache(); renderList(); }
+    fillMissingDrinkWindows(); // 남은 묶음
+  });
 }
 /** 올해 기준으로 지금 마시기 좋은지, 몇 년 더 묵혀야 하는지. 보유 와인만. */
 function drinkStatus(w) {
   var st = drinkStatusRaw(w);
+  if (st && drinkWindow(w).noVintage) {
+    st.parts.push('빈티지 없이 추정');
+    st.long += ' · 빈티지 없이 추정';
+  }
   // 상세 화면 한 줄 문구가 "적기 / 2029~2045년"처럼 연도 앞에서 끊기지 않게 공백을 붙여 둔다
   if (st) st.long = st.long.replace(/(적기|부터|보관)\s/g, '$1\u00A0');
   return st;
 }
 function drinkStatusRaw(w) {
-  if (w['상태'] !== '보유') return null;
+  if (!isOwned(w)) return null;
   var dw = drinkWindow(w);
   if (!dw) return null;
   var now = new Date().getFullYear();
@@ -763,7 +813,8 @@ function load() {
       document.getElementById('listArea').innerHTML = '<div class="empty"><span class="big">😵</span>불러오지 못했어요<br>' + esc(d && d.error) + '</div>';
       return;
     }
-    ALL_WINES = d.wines; WINES_LOADED = true; saveWinesCache(); renderList();
+    ALL_WINES = d.wines; WINES_LOADED = true; keepFilledDrinkWindows(); saveWinesCache(); renderList();
+    fillMissingDrinkWindows();
     // 기록 탭 목록에서 와인을 되돌리거나 고친 경우, 통계와 열려 있던 목록이 옛 데이터로 남지 않게
     if (document.getElementById('pgStat').classList.contains('on')) {
       cm('statListModal'); renderStats(); renderDrunkList();
@@ -975,6 +1026,7 @@ function openDetail(r) {
         '당도', '산도', '타닌', '바디감', '테이스팅노트', '음용적기'].forEach(function (k) {
         if (res[k]) w[k] = res[k];
       });
+      saveWinesCache(); renderList(); // 뒤에 있는 목록 카드에도 바로 반영
       var factsEl = document.getElementById('detailFacts');
       if (factsEl) factsEl.innerHTML = detailFactsHtml(w);
       var styleEl = document.getElementById('styleBox');

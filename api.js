@@ -80,6 +80,8 @@ const API = {
   addGlass(name)            { return this._post('addGlass', { name }); },
   deleteGlass(row)          { return this._post('deleteGlass', { row }); },
   suggestWineInfo(row)      { return this._post('suggestWineInfo', { row }); },
+  // rows: [{ row, name }] — 음용 적기가 비어 있는 보유 와인들(한 번에 최대 15병)
+  fillDrinkWindows(rows)    { return this._post('fillDrinkWindows', { rows }); },
 
   // ── 와인 추천 공유 (모든 셀러가 같이 보는 추천 탭) ──
   getRecommendations()      { return this._get('getRecommendations'); },
