@@ -129,10 +129,17 @@ function needsDrinkWindow(w) {
  * 예전엔 상세를 한 번이라도 연 와인에만 표시가 떴다. 같은 와인(빈티지까지 같을 때)은
  * 앱을 켠 동안 한 번만 물어보고, 실패하면 다음에 앱을 켤 때 다시 시도한다.
  */
-var DRINK_ASKED = {};
+var DRINK_ASKED = {}; // 물어본 와인 → 받은 값(아직 없으면 true)
 var DRINK_FILLING = false;
 var DRINK_BATCH = 15; // 서버의 DRINK_WINDOW_BATCH와 같은 값
 function drinkAskKey(w) { return [w.rowIndex, w['와인명'], w['빈티지']].join('|'); }
+/** 채우는 사이에 출발한 목록 응답은 채우기 전 값일 수 있어서, 이미 받은 값을 다시 얹는다 */
+function keepFilledDrinkWindows() {
+  ALL_WINES.forEach(function (w) {
+    var v = DRINK_ASKED[drinkAskKey(w)];
+    if (typeof v === 'string' && needsDrinkWindow(w)) w['음용적기'] = v;
+  });
+}
 function fillMissingDrinkWindows() {
   if (DRINK_FILLING) return;
   var batch = ALL_WINES.filter(function (w) {
@@ -152,6 +159,7 @@ function fillMissingDrinkWindows() {
       var w = findWine(f.row);
       if (!w || String(w['와인명']).trim() !== f.name) return;
       w['음용적기'] = f.value;
+      DRINK_ASKED[drinkAskKey(w)] = f.value;
       var factsEl = document.getElementById('detailFacts');
       if (factsEl && DETAIL_ROW === f.row) factsEl.innerHTML = detailFactsHtml(w);
     });
@@ -805,7 +813,7 @@ function load() {
       document.getElementById('listArea').innerHTML = '<div class="empty"><span class="big">😵</span>불러오지 못했어요<br>' + esc(d && d.error) + '</div>';
       return;
     }
-    ALL_WINES = d.wines; WINES_LOADED = true; saveWinesCache(); renderList();
+    ALL_WINES = d.wines; WINES_LOADED = true; keepFilledDrinkWindows(); saveWinesCache(); renderList();
     fillMissingDrinkWindows();
     // 기록 탭 목록에서 와인을 되돌리거나 고친 경우, 통계와 열려 있던 목록이 옛 데이터로 남지 않게
     if (document.getElementById('pgStat').classList.contains('on')) {
