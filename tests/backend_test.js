@@ -775,7 +775,13 @@ test('음용 적기: 빈티지 기준 글자로 저장, 다른 칸은 그대로,
   assert.strictEqual(sheet.get(2, H.indexOf('서빙온도') + 1), '16-18°C');
   // 빈티지가 없거나 엉터리 연도면 저장하지 않는다
   assert.strictEqual(env.ctx.drinkWindowValue_({ 음용시작: 2010, 음용종료: 2020 }, '2018'), '');
-  assert.strictEqual(env.ctx.drinkWindowValue_({ 음용시작: 2020, 음용종료: 2025 }, 'NV'), '');
+  // 빈티지가 없으면 등록한 해 기준 추정으로 저장하고, 빈티지를 넣으면 옛 값으로 본다
+  const nv = env.ctx.drinkWindowValue_({ 음용시작: 2026, 음용종료: 2029 }, 'NV', '2026-01-01');
+  assert.strictEqual(nv, '2026~2029 (빈티지 없음 기준)');
+  assert.strictEqual(env.ctx.drinkWindowMatches_(nv, ''), true);
+  assert.strictEqual(env.ctx.drinkWindowMatches_(nv, '2020'), false);
+  assert.strictEqual(env.ctx.drinkWindowMatches_('', ''), false);
+  assert.strictEqual(env.ctx.drinkWindowValue_({ 음용시작: 2010, 음용종료: 2015 }, 'NV', '2026-01-01'), '');
   // AI를 기다리는 사이 빈티지가 바뀌면 옛 빈티지 기준 값은 쓰지 않는다
   sheet.set(2, col + 1, '');
   ai = { 음용시작: 2024, 음용종료: 2032 };
@@ -799,6 +805,48 @@ test('backfillDrinkWindow: 먼저 백업하고, 보유+빈티지 있는 와인�
   assert.strictEqual(sheet.get(2, col + 1), '2021~2035 (빈티지 2018 기준)');
   assert.strictEqual(sheet.get(3, col + 1), '', '마신 와인은 건너뜀');
   before.forEach((row, ri) => row.forEach((v, ci) => { if (ci !== col) assert.strictEqual(sheet.rows[ri][ci], v); }));
+});
+
+test('fillDrinkWindows: 내 보유 와인만 한 번에 채우고(빈티지 없어도), 음용적기 말고는 안 건드린다', () => {
+  const sheets = oldSheets();
+  sheets[0].rows.push(['NV 샴페인', '스파클링', '', '', '프랑스', '', '2026-01-04', '', '', 'kim']);
+  sheets[0].rows.push(['바뀔 와인', '레드', '', '2019', '프랑스', '보유', '2026-01-05', '', '', 'kim']);
+  const env = makeEnv({ sheets });
+  const token = setupUser(env, 'kim', '1234');
+  const sheet = env.ss.sheets[0];
+  const H = sheet.rows[0];
+  const col = H.indexOf('음용적기');
+  env.props.GEMINI_API_KEY = 'k';
+  env.ctx.SpreadsheetApp.flush = () => {};
+  let calls = 0, prompt = '';
+  env.ctx.UrlFetchApp.fetch = (u, o) => {
+    calls++;
+    prompt = JSON.parse(o.payload).contents[0].parts[0].text;
+    sheet.set(6, H.indexOf('와인명') + 1, '밀려온 와인'); // AI를 기다리는 사이 행이 바뀜
+    const ai = { 결과: [1, 2, 3].map(n => ({ 번호: n, 음용시작: 2025, 음용종료: 2030 })) };
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(ai) }] } }] }) };
+  };
+  const before = sheet.rows.map(r => r.slice());
+  const rows = [
+    { row: 2, name: '샤토 A' }, { row: 3, name: '샤토 B' }, { row: 4, name: '남의 와인' },
+    { row: 5, name: 'NV 샴페인' }, { row: 6, name: '바뀔 와인' }, { row: 2, name: '이름 다름' }, { row: 999, name: 'x' },
+  ];
+  const r = env.call('fillDrinkWindows', { token, rows });
+  assert.deepStrictEqual(r.filled, [
+    { row: 2, name: '샤토 A', value: '2025~2030 (빈티지 2018 기준)' },
+    { row: 5, name: 'NV 샴페인', value: '2025~2030 (빈티지 없음 기준)' },
+  ], JSON.stringify(r));
+  assert.strictEqual(calls, 1, '여러 병이어도 AI 호출은 한 번');
+  assert(!/남의 와인|샤토 B/.test(prompt));
+  before.forEach((row, ri) => row.forEach((v, ci) => {
+    if (ri === 5 && H[ci] === '와인명') return;
+    if (ci === col && (ri === 1 || ri === 4)) return;
+    assert.strictEqual(sheet.rows[ri][ci], v, ri + '행 ' + H[ci]);
+  }));
+  // 이미 채워졌으면 AI를 다시 부르지 않는다. rows가 없어도 오류가 아니다
+  assert.deepStrictEqual(env.call('fillDrinkWindows', { token, rows: rows.slice(0, 1) }).filled, []);
+  assert.deepStrictEqual(env.call('fillDrinkWindows', { token }).filled, []);
+  assert.strictEqual(calls, 1);
 });
 
 console.log(passed + '개 통과' + (process.exitCode ? ' (실패 있음)' : ''));
